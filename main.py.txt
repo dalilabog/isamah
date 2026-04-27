@@ -1,0 +1,145 @@
+import tkinter as tk
+from tkinter import messagebox, ttk
+import customtkinter as ctk
+import random
+import json
+import os
+from typing import List, Dict, Any
+
+class TaskGeneratorApp(ctk.CTk):
+    def __init__(self) -> None:
+        """Инициализация приложения, пула задач и истории."""
+        super().__init__()
+
+        self.title("Random Task Generator v2.0")
+        self.geometry("850x550")
+        self.db_file: str = "task_history.json"
+        
+        # Начальный пул задач
+        self.task_pool: List[Dict[str, str]] = [
+            {"text": "Прочитать статью по Python", "type": "Учёба"},
+            {"text": "Сделать зарядку", "type": "Спорт"},
+            {"text": "Разобрать рабочую почту", "type": "Работа"}
+        ]
+        self.history: List[Dict[str, str]] = []
+
+        self._setup_ui()
+        self.load_history()
+
+    def _setup_ui(self) -> None:
+        """Настройка современного GUI с использованием CustomTkinter."""
+        self.grid_columnconfigure(1, weight=1)
+        self.grid_rowconfigure(0, weight=1)
+
+        # --- Панель управления (Слева) ---
+        self.sidebar = ctk.CTkFrame(self, width=280, corner_radius=10)
+        self.sidebar.grid(row=0, column=0, padx=20, pady=20, sticky="nsew")
+
+        ctk.CTkLabel(self.sidebar, text="Управление", font=("Arial", 20, "bold")).pack(pady=20)
+
+        # Выбор категории
+        ctk.CTkLabel(self.sidebar, text="Категория для генерации:").pack(pady=(10, 0))
+        self.type_var = ctk.StringVar(value="Все")
+        self.type_menu = ctk.CTkOptionMenu(self.sidebar, values=["Все", "Учёба", "Спорт", "Работа"], variable=self.type_var)
+        self.type_menu.pack(pady=10, padx=20, fill="x")
+
+        self.btn_gen = ctk.CTkButton(self.sidebar, text="Сгенерировать задачу", command=self.generate_task)
+        self.btn_gen.pack(pady=10, padx=20, fill="x")
+
+        # Добавление задачи
+        ctk.CTkLabel(self.sidebar, text="Своя задача:").pack(pady=(20, 0))
+        self.new_task_ent = ctk.CTkEntry(self.sidebar, placeholder_text="Введите текст...")
+        self.new_task_ent.pack(pady=5, padx=20, fill="x")
+        
+        self.btn_add = ctk.CTkButton(self.sidebar, text="Добавить в пул", fg_color="gray", command=self.add_custom_task)
+        self.btn_add.pack(pady=5, padx=20, fill="x")
+
+        # Кнопка удаления
+        self.btn_del = ctk.CTkButton(self.sidebar, text="Удалить из истории", fg_color="#A52A2A", command=self.delete_selected)
+        self.btn_del.pack(side="bottom", pady=20, padx=20, fill="x")
+
+        # --- Панель истории (Справа) ---
+        self.main_view = ctk.CTkFrame(self, corner_radius=10)
+        self.main_view.grid(row=0, column=1, padx=(0, 20), pady=20, sticky="nsew")
+
+        self.tree = ttk.Treeview(self.main_view, columns=("task", "type"), show="headings")
+        self.tree.heading("task", text="Выполненная задача")
+        self.tree.heading("type", text="Категория")
+        self.tree.pack(expand=True, fill="both", padx=15, pady=15)
+
+    def generate_task(self) -> None:
+        """Случайный выбор задачи с защитой от дублирования в истории подряд."""
+        selected_type = self.type_var.get()
+        pool = self.task_pool if selected_type == "Все" else [t for t in self.task_pool if t["type"] == selected_type]
+
+        if not pool:
+            messagebox.showwarning("Пусто", "В этой категории нет задач.")
+            return
+
+        task = random.choice(pool)
+        
+        # Проверка на дубликат последней записи
+        if self.history and self.history[-1] == task:
+            task = random.choice(pool) # Повторная попытка
+
+        self.history.append(task)
+        self._refresh_table()
+        self.save_history()
+
+    def add_custom_task(self) -> None:
+        """Валидация ввода и расширение пула задач."""
+        text = self.new_task_ent.get().strip()
+        cat = self.type_var.get()
+
+        if not text:
+            messagebox.showwarning("Валидация", "Текст задачи не может быть пустым.")
+            return
+        if cat == "Все":
+            messagebox.showwarning("Валидация", "Выберите категорию (Учёба/Спорт/Работа).")
+            return
+
+        self.task_pool.append({"text": text, "type": cat})
+        self.new_task_ent.delete(0, tk.END)
+        messagebox.showinfo("Успех", "Задача добавлена в пул!")
+
+    def delete_selected(self) -> None:
+        """Удаление выбранной записи из истории и JSON."""
+        selected = self.tree.selection()
+        if not selected:
+            return
+        
+        index = self.tree.index(selected[0])
+        # Инвертируем индекс, так как в таблице отображаем в обратном порядке
+        real_index = len(self.history) - 1 - index
+        self.history.pop(real_index)
+        
+        self._refresh_table()
+        self.save_history()
+
+    def _refresh_table(self) -> None:
+        """Обновление Treeview."""
+        self.tree.delete(*self.tree.get_children())
+        for t in reversed(self.history):
+            self.tree.insert("", tk.END, values=(t["text"], t["type"]))
+
+    def save_history(self) -> None:
+        """Безопасное сохранение истории в JSON."""
+        try:
+            with open(self.db_file, "w", encoding="utf-8") as f:
+                json.dump(self.history, f, ensure_ascii=False, indent=4)
+        except OSError as e:
+            messagebox.showerror("Ошибка сохранения", str(e))
+
+    def load_history(self) -> None:
+        """Загрузка истории с обработкой ошибок формата."""
+        if not os.path.exists(self.db_file): return
+        try:
+            with open(self.db_file, "r", encoding="utf-8") as f:
+                self.history = json.load(f)
+                self._refresh_table()
+        except (json.JSONDecodeError, OSError):
+            self.history = []
+
+if __name__ == "__main__":
+    app = TaskGeneratorApp()
+    app.mainloop()
